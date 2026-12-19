@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HaPpyCam">
+<meta name="theme-color" content="#0B1026">
+<title>HaPpyCam Viewer</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(135deg, #0B1026 0%, #151E44 50%, #0A0E20 100%);
+    color: #fff; min-height: 100vh; overflow-x: hidden;
+  }
+  #setup {
+    display: flex; flex-direction: column; align-items: center;
+    padding: 48px 24px 24px; max-width: 460px; margin: 0 auto;
+  }
+  #setup .logo {
+    width: 88px; height: 88px; border-radius: 22px;
+    background: linear-gradient(135deg, #6A5CFF, #3B82F6 55%, #0EA5E9);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 30px rgba(108,92,231,0.4); margin-bottom: 12px;
+  }
+  #setup h1 { font-size: 28px; margin: 8px 0 4px; letter-spacing: 0.5px; }
+  #setup .sub { color: #A9B6DC; font-size: 14px; margin-bottom: 24px; }
+  .card {
+    width: 100%; background: rgba(26,35,71,0.8);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 20px; padding: 20px; margin-bottom: 16px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  label { display: block; color: #8FA0C8; font-size: 12px; font-weight: 700;
+    letter-spacing: 0.12em; margin-bottom: 8px; text-transform: uppercase; }
+  input {
+    width: 100%; padding: 14px 16px;
+    background: rgba(26,35,71,0.6); border: 1px solid #5A6BB5;
+    border-radius: 14px; color: #fff; font-size: 18px; letter-spacing: 0.05em;
+    outline: none; font-family: inherit;
+  }
+  input:focus { border-color: #6C5CE7; }
+  input::placeholder { color: #6B7AA8; letter-spacing: 0; font-size: 15px; }
+  button {
+    width: 100%; padding: 16px; border: 0; border-radius: 16px;
+    font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
+    font-family: inherit; margin-top: 12px;
+    transition: transform 0.15s, opacity 0.15s;
+  }
+  button:active { transform: scale(0.98); }
+  .btn-primary { background: linear-gradient(135deg, #6C5CE7, #5A4FCF); }
+  #viewer { display: none; width: 100vw; height: 100vh; background: #000; flex-direction: column; position: relative; }
+  .video-wrap { flex: 1; position: relative; background: #000; overflow: hidden; }
+  .video-wrap video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  .video-label {
+    position: absolute; top: 12px; left: 12px;
+    background: rgba(0,0,0,0.6); padding: 6px 12px;
+    border-radius: 8px; font-size: 12px; font-weight: 600;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  #waiting {
+    position: absolute; inset: 0; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: #0B1026; gap: 16px; color: #A9B6DC;
+  }
+  .spinner {
+    width: 42px; height: 42px; border-radius: 50%;
+    border: 3px solid rgba(108,92,231,0.3); border-top-color: #6C5CE7;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #backBtn {
+    position: fixed; top: 14px; right: 14px; z-index: 10;
+    padding: 10px 16px; border-radius: 12px; font-size: 13px;
+    background: rgba(0,0,0,0.75); color: #fff;
+    border: 1px solid rgba(255,255,255,0.15);
+    width: auto; margin: 0; padding: 10px 16px;
+  }
+  #error {
+    display: none; position: fixed; bottom: 24px; left: 16px; right: 16px;
+    padding: 14px 18px; border-radius: 14px; background: rgba(229,72,77,0.95);
+    color: #fff; font-size: 14px; text-align: center; z-index: 100;
+  }
+  .footer { margin-top: 12px; color: #6B7AA8; font-size: 12px; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <div class="logo">
+    <svg width="52" height="52" viewBox="0 0 24 24" fill="none">
+      <path d="M9 3L15 3L16.5 5L20 5C21.1 5 22 5.9 22 7V18C22 19.1 21.1 20 20 20H4C2.9 20 2 19.1 2 18V7C2 5.9 2.9 5 4 5L7.5 5L9 3Z" fill="#fff"/>
+      <circle cx="12" cy="12.5" r="4" fill="#1E295B"/>
+      <circle cx="12" cy="12.5" r="2" fill="#3B82F6"/>
+      <circle cx="19" cy="5.5" r="1.8" fill="#FF3B5C"/>
+    </svg>
+  </div>
+  <h1>HaPpyCam</h1>
+  <div class="sub">Web Viewer · Watch remote cameras</div>
+
+  <div class="card">
+    <label>Room code</label>
+    <input id="roomInput" type="text" placeholder="ABC-DEF" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="8">
+    <label style="margin-top:16px;">PIN (optional)</label>
+    <input id="pinInput" type="tel" placeholder="4 digits" inputmode="numeric" maxlength="4" pattern="[0-9]*">
+  </div>
+
+  <button class="btn-primary" id="watchBtn">Watch Stream</button>
+
+  <div class="footer">
+    WebRTC · Peer-to-peer · No install needed<br>
+    © 2026 — Mohamed Alibouch
+  </div>
+</div>
+
+<div id="viewer">
+  <div id="videoContainer" style="display:flex; flex-direction:column; width:100%; height:100%;"></div>
+  <div id="waiting">
+    <div class="spinner"></div>
+    <div>Waiting for cameras…</div>
+  </div>
+  <button id="backBtn">× Exit</button>
+</div>
+
+<div id="error"></div>
+
+<script>
+const SIGNAL_URL = 'wss://donut-xbkj.onrender.com';
+
+let ws = null;
+let room = '';
+const peerId = 'viewer_' + Math.random().toString(36).slice(2, 10);
+let closedByUser = false;
+const peers = new Map();
+
+const $ = (id) => document.getElementById(id);
+
+function showError(text) {
+  const el = $('error');
+  el.textContent = text;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 4000);
+}
+
+$('watchBtn').onclick = () => {
+  const code = $('roomInput').value.trim().toUpperCase();
+  const pin = $('pinInput').value.trim();
+  if (code.length < 4) { showError('Enter a valid room code'); return; }
+  if (pin && pin.length < 4) { showError('PIN must be 4 digits (or empty)'); return; }
+  room = pin ? (code + ':' + pin) : code;
+  closedByUser = false;
+  startViewer();
+};
+
+$('backBtn').onclick = () => {
+  closedByUser = true;
+  if (ws) try { ws.close(); } catch(e){}
+  peers.forEach(p => { try { p.pc.close(); } catch(e){} });
+  peers.clear();
+  $('videoContainer').innerHTML = '';
+  $('viewer').style.display = 'none';
+  $('setup').style.display = 'flex';
+};
+
+function startViewer() {
+  $('setup').style.display = 'none';
+  $('viewer').style.display = 'flex';
+  $('waiting').style.display = 'flex';
+  connectWS();
+}
+
+function connectWS() {
+  if (closedByUser) return;
+  ws = new WebSocket(SIGNAL_URL);
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: 'join', room: room, role: 'viewer', peerId: peerId }));
+  };
+
+  ws.onmessage = (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      handleMessage(msg);
+    } catch (e) { console.error('parse', e); }
+  };
+
+  ws.onclose = () => {
+    if (closedByUser) return;
+    setTimeout(connectWS, 2000);
+  };
+}
+
+function handleMessage(msg) {
+  switch (msg.type) {
+    case 'room-full':
+      closedByUser = true;
+      showError('Room is full — another viewer is already connected');
+      setTimeout(() => $('backBtn').click(), 1500);
+      break;
+    case 'peer-left':
+      removePeer(msg.peerId);
+      break;
+    case 'signal':
+      if (msg.to && msg.to !== peerId) return;
+      handleSignal(msg.from, msg.data);
+      break;
+  }
+}
+
+async function handleSignal(from, data) {
+  if (data.type === 'offer') {
+    const entry = getOrCreatePeer(from);
+    try {
+      await entry.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+      const answer = await entry.pc.createAnswer();
+      await entry.pc.setLocalDescription(answer);
+      sendSignal(from, { type: 'answer', sdp: answer.sdp });
+    } catch (e) { console.error('offer', e); }
+  } else if (data.type === 'candidate') {
+    const entry = peers.get(from);
+    if (!entry) return;
+    try {
+      await entry.pc.addIceCandidate({
+        candidate: data.candidate,
+        sdpMid: data.sdpMid,
+        sdpMLineIndex: data.sdpMLineIndex
+      });
+    } catch (e) { console.error('cand', e); }
+  }
+}
+
+function sendSignal(target, data) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: 'signal', to: target, data: data }));
+}
+
+function getOrCreatePeer(from) {
+  if (peers.has(from)) return peers.get(from);
+
+  const pc = new RTCPeerConnection({
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+    ]
+  });
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'video-wrap';
+
+  const video = document.createElement('video');
+  video.autoplay = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('webkit-playsinline', '');
+  video.muted = true;
+  wrapper.appendChild(video);
+
+  const label = document.createElement('div');
+  label.className = 'video-label';
+  label.textContent = 'Cam ' + from.slice(-4);
+  wrapper.appendChild(label);
+
+  pc.ontrack = (evt) => {
+    let stream = (evt.streams && evt.streams[0]) ? evt.streams[0] : null;
+    if (!stream) {
+      stream = new MediaStream();
+      stream.addTrack(evt.track);
+    }
+    video.srcObject = stream;
+    const p = video.play();
+    if (p && p.catch) p.catch(() => {});
+  };
+
+  pc.onicecandidate = (evt) => {
+    if (evt.candidate) {
+      sendSignal(from, {
+        type: 'candidate',
+        candidate: evt.candidate.candidate,
+        sdpMid: evt.candidate.sdpMid,
+        sdpMLineIndex: evt.candidate.sdpMLineIndex
+      });
+    }
+  };
+
+  const entry = { pc, video, wrapper };
+  peers.set(from, entry);
+  $('videoContainer').appendChild(wrapper);
+  $('waiting').style.display = 'none';
+  return entry;
+}
+
+function removePeer(peerIdRemote) {
+  const entry = peers.get(peerIdRemote);
+  if (!entry) return;
+  try { entry.pc.close(); } catch (e) {}
+  try { entry.wrapper.remove(); } catch (e) {}
+  peers.delete(peerIdRemote);
+  if (peers.size === 0) $('waiting').style.display = 'flex';
+}
+</script>
+
+</body>
+</html>
