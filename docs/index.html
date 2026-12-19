@@ -294,4 +294,178 @@ function getOrCreatePeer(from) {
     let stream = (evt.streams && evt.streams[0]) ? evt.streams[0] : null;
     if (!stream) {
       stream = new MediaStream();
-      stream.addTrack
+      stream.addTrack(evt.track);
+    }
+    video.srcObject = stream;
+    video.muted = !audioUnmuted;
+    const p = video.play();
+    if (p && p.catch) p.catch(() => {});
+  };
+
+  pc.onicecandidate = (evt) => {
+    if (evt.candidate) {
+      sendSignal(from, {
+        type: 'candidate',
+        candidate: evt.candidate.candidate,
+        sdpMid: evt.candidate.sdpMid,
+        sdpMLineIndex: evt.candidate.sdpMLineIndex
+      });
+    }
+  };
+
+  const entry = { pc, video, wrapper };
+  peers.set(from, entry);
+  $('videoContainer').appendChild(wrapper);
+  $('waiting').style.display = 'none';
+  enableControls();
+  return entry;
+}
+
+function removePeer(peerIdRemote) {
+  const entry = peers.get(peerIdRemote);
+  if (!entry) return;
+  try { entry.pc.close(); } catch (e) {}
+  try { entry.wrapper.remove(); } catch (e) {}
+  peers.delete(peerIdRemote);
+  if (peers.size === 0) {
+    $('waiting').style.display = 'flex';
+    disableControls();
+  }
+}
+
+function enableControls() {
+  $('photoBtn').disabled = false;
+  $('recordBtn').disabled = false;
+  $('muteBtn').disabled = false;
+}
+
+function disableControls() {
+  $('photoBtn').disabled = true;
+  $('recordBtn').disabled = true;
+  $('muteBtn').disabled = true;
+}
+
+function toggleMute() {
+  audioUnmuted = !audioUnmuted;
+  peers.forEach(p => { p.video.muted = !audioUnmuted; });
+  updateMuteBtn();
+}
+
+function updateMuteBtn() {
+  $('muteBtn').textContent = audioUnmuted ? '🔊 Audio' : '🔇 Muted';
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function takePhoto() {
+  const videos = Array.from(document.querySelectorAll('video')).filter(v => v.videoWidth > 0);
+  if (videos.length === 0) { showError('No camera yet'); return; }
+  const canvas = document.createElement('canvas');
+  if (videos.length === 1) {
+    canvas.width = videos[0].videoWidth;
+    canvas.height = videos[0].videoHeight;
+    canvas.getContext('2d').drawImage(videos[0], 0, 0);
+  } else {
+    canvas.width = videos[0].videoWidth || 1280;
+    canvas.height = (videos[0].videoHeight || 720) * videos.length;
+    const ctx = canvas.getContext('2d');
+    const h = canvas.height / videos.length;
+    videos.forEach((v, i) => ctx.drawImage(v, 0, i * h, canvas.width, h));
+  }
+  canvas.toBlob(blob => {
+    if (blob) downloadBlob(blob, 'HaPpyCam_' + timestamp() + '.png');
+  }, 'image/png');
+}
+
+function timestamp() {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+function pickMime() {
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+  for (const m of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+
+function toggleRecord() {
+  if (recordingActive) {
+    try { recorder.stop(); } catch (e) {}
+    return;
+  }
+  startCompositeRecording();
+}
+
+function startCompositeRecording() {
+  const videos = Array.from(document.querySelectorAll('video')).filter(v => v.srcObject && v.videoWidth > 0);
+  if (videos.length === 0) { showError('No camera yet'); return; }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext('2d');
+
+  const drawLoop = () => {
+    const h = canvas.height / videos.length;
+    videos.forEach((v, i) => {
+      ctx.drawImage(v, 0, i * h, canvas.width, h);
+    });
+    if (recordingActive) requestAnimationFrame(drawLoop);
+  };
+
+  const composite = canvas.captureStream(30);
+
+  // Add audio tracks from the first video stream
+  try {
+    const audioTracks = videos[0].srcObject.getAudioTracks();
+    audioTracks.forEach(t => composite.addTrack(t));
+  } catch (e) {}
+
+  const mime = pickMime();
+  let rec;
+  try {
+    rec = mime ? new MediaRecorder(composite, { mimeType: mime }) : new MediaRecorder(composite);
+  } catch (e) {
+    showError('Recording not supported on this browser');
+    return;
+  }
+
+  recordedChunks = [];
+  rec.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+  rec.onstop = () => {
+    const blob = new Blob(recordedChunks, { type: rec.mimeType || 'video/webm' });
+    const ext = (rec.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
+    downloadBlob(blob, 'HaPpyCam_' + timestamp() + '.' + ext);
+    recordedChunks = [];
+    recordingActive = false;
+    $('recordBtn').classList.remove('rec');
+    $('recordBtn').textContent = '⏺ Record';
+  };
+
+  recorder = rec;
+  recordingActive = true;
+  drawLoop();
+  rec.start();
+  $('recordBtn').classList.add('rec');
+  $('recordBtn').textContent = '■ Stop';
+}
+</script>
+
+</body>
+</html>
