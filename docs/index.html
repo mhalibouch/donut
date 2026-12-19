@@ -48,11 +48,11 @@
     width: 100%; padding: 16px; border: 0; border-radius: 16px;
     font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
     font-family: inherit; margin-top: 12px;
-    transition: transform 0.15s, opacity 0.15s;
   }
   button:active { transform: scale(0.98); }
   .btn-primary { background: linear-gradient(135deg, #6C5CE7, #5A4FCF); }
   #viewer { display: none; width: 100vw; height: 100vh; background: #000; flex-direction: column; position: relative; }
+  #videoContainer { flex: 1; display: flex; flex-direction: column; width: 100%; overflow: hidden; }
   .video-wrap { flex: 1; position: relative; background: #000; overflow: hidden; }
   .video-wrap video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
   .video-label {
@@ -64,7 +64,7 @@
   #waiting {
     position: absolute; inset: 0; display: flex;
     flex-direction: column; align-items: center; justify-content: center;
-    background: #0B1026; gap: 16px; color: #A9B6DC;
+    background: #0B1026; gap: 16px; color: #A9B6DC; z-index: 5;
   }
   .spinner {
     width: 42px; height: 42px; border-radius: 50%;
@@ -72,15 +72,31 @@
     animation: spin 1s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  #controls {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; padding: 8px;
+    background: rgba(11,16,38,0.85); border-radius: 22px;
+    border: 1px solid rgba(255,255,255,0.15);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    z-index: 20;
+  }
+  #controls button {
+    width: auto; padding: 10px 14px; margin: 0; border-radius: 16px;
+    background: rgba(108,92,231,0.35); font-size: 13px;
+    display: flex; align-items: center; gap: 6px;
+    white-space: nowrap;
+  }
+  #controls button:disabled { opacity: 0.4; cursor: not-allowed; }
+  #controls button.rec { background: rgba(229,72,77,0.85); }
   #backBtn {
-    position: fixed; top: 14px; right: 14px; z-index: 10;
+    position: fixed; top: 14px; right: 14px; z-index: 30;
     padding: 10px 16px; border-radius: 12px; font-size: 13px;
     background: rgba(0,0,0,0.75); color: #fff;
     border: 1px solid rgba(255,255,255,0.15);
-    width: auto; margin: 0; padding: 10px 16px;
+    width: auto; margin: 0;
   }
   #error {
-    display: none; position: fixed; bottom: 24px; left: 16px; right: 16px;
+    display: none; position: fixed; bottom: 90px; left: 16px; right: 16px;
     padding: 14px 18px; border-radius: 14px; background: rgba(229,72,77,0.95);
     color: #fff; font-size: 14px; text-align: center; z-index: 100;
   }
@@ -117,10 +133,15 @@
 </div>
 
 <div id="viewer">
-  <div id="videoContainer" style="display:flex; flex-direction:column; width:100%; height:100%;"></div>
+  <div id="videoContainer"></div>
   <div id="waiting">
     <div class="spinner"></div>
     <div>Waiting for cameras…</div>
+  </div>
+  <div id="controls">
+    <button id="photoBtn" disabled>📷 Photo</button>
+    <button id="recordBtn" disabled>⏺ Record</button>
+    <button id="muteBtn" disabled>🔇 Muted</button>
   </div>
   <button id="backBtn">× Exit</button>
 </div>
@@ -135,6 +156,10 @@ let room = '';
 const peerId = 'viewer_' + Math.random().toString(36).slice(2, 10);
 let closedByUser = false;
 const peers = new Map();
+let audioUnmuted = false;
+let recorder = null;
+let recordedChunks = [];
+let recordingActive = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -158,39 +183,38 @@ $('watchBtn').onclick = () => {
 $('backBtn').onclick = () => {
   closedByUser = true;
   if (ws) try { ws.close(); } catch(e){}
+  if (recorder && recorder.state === 'recording') try { recorder.stop(); } catch(e){}
   peers.forEach(p => { try { p.pc.close(); } catch(e){} });
   peers.clear();
   $('videoContainer').innerHTML = '';
   $('viewer').style.display = 'none';
   $('setup').style.display = 'flex';
+  $('controls').querySelectorAll('button').forEach(b => b.disabled = true);
 };
+
+$('photoBtn').onclick = () => takePhoto();
+$('recordBtn').onclick = () => toggleRecord();
+$('muteBtn').onclick = () => toggleMute();
 
 function startViewer() {
   $('setup').style.display = 'none';
   $('viewer').style.display = 'flex';
   $('waiting').style.display = 'flex';
+  audioUnmuted = false;
+  updateMuteBtn();
   connectWS();
 }
 
 function connectWS() {
   if (closedByUser) return;
   ws = new WebSocket(SIGNAL_URL);
-
   ws.onopen = () => {
     ws.send(JSON.stringify({ type: 'join', room: room, role: 'viewer', peerId: peerId }));
   };
-
   ws.onmessage = (evt) => {
-    try {
-      const msg = JSON.parse(evt.data);
-      handleMessage(msg);
-    } catch (e) { console.error('parse', e); }
+    try { handleMessage(JSON.parse(evt.data)); } catch (e) { console.error('parse', e); }
   };
-
-  ws.onclose = () => {
-    if (closedByUser) return;
-    setTimeout(connectWS, 2000);
-  };
+  ws.onclose = () => { if (!closedByUser) setTimeout(connectWS, 2000); };
 }
 
 function handleMessage(msg) {
@@ -258,7 +282,7 @@ function getOrCreatePeer(from) {
   video.playsInline = true;
   video.setAttribute('playsinline', '');
   video.setAttribute('webkit-playsinline', '');
-  video.muted = true;
+  video.muted = !audioUnmuted;
   wrapper.appendChild(video);
 
   const label = document.createElement('div');
@@ -270,40 +294,4 @@ function getOrCreatePeer(from) {
     let stream = (evt.streams && evt.streams[0]) ? evt.streams[0] : null;
     if (!stream) {
       stream = new MediaStream();
-      stream.addTrack(evt.track);
-    }
-    video.srcObject = stream;
-    const p = video.play();
-    if (p && p.catch) p.catch(() => {});
-  };
-
-  pc.onicecandidate = (evt) => {
-    if (evt.candidate) {
-      sendSignal(from, {
-        type: 'candidate',
-        candidate: evt.candidate.candidate,
-        sdpMid: evt.candidate.sdpMid,
-        sdpMLineIndex: evt.candidate.sdpMLineIndex
-      });
-    }
-  };
-
-  const entry = { pc, video, wrapper };
-  peers.set(from, entry);
-  $('videoContainer').appendChild(wrapper);
-  $('waiting').style.display = 'none';
-  return entry;
-}
-
-function removePeer(peerIdRemote) {
-  const entry = peers.get(peerIdRemote);
-  if (!entry) return;
-  try { entry.pc.close(); } catch (e) {}
-  try { entry.wrapper.remove(); } catch (e) {}
-  peers.delete(peerIdRemote);
-  if (peers.size === 0) $('waiting').style.display = 'flex';
-}
-</script>
-
-</body>
-</html>
+      stream.addTrack
