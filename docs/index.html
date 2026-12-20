@@ -48,13 +48,17 @@
     width: 100%; padding: 16px; border: 0; border-radius: 16px;
     font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
     font-family: inherit; margin-top: 12px;
+    transition: transform 0.15s, opacity 0.15s;
   }
   button:active { transform: scale(0.98); }
   .btn-primary { background: linear-gradient(135deg, #6C5CE7, #5A4FCF); }
-  #viewer { display: none; width: 100vw; height: 100vh; background: #000; flex-direction: column; position: relative; }
-  #videoContainer { flex: 1; display: flex; flex-direction: column; width: 100%; overflow: hidden; }
+  #viewer { display: none; width: 100vw; height: 100vh; background: #000;
+            flex-direction: column; position: relative; }
+  #videoContainer { flex: 1; display: flex; flex-direction: column;
+                    width: 100%; overflow: hidden; }
   .video-wrap { flex: 1; position: relative; background: #000; overflow: hidden; }
-  .video-wrap video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  .video-wrap video { width: 100%; height: 100%; object-fit: contain;
+                      background: #000; display: block; }
   .video-label {
     position: absolute; top: 12px; left: 12px;
     background: rgba(0,0,0,0.6); padding: 6px 12px;
@@ -74,20 +78,20 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   #controls {
     position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 8px; padding: 8px;
+    display: flex; gap: 6px; padding: 8px;
     background: rgba(11,16,38,0.85); border-radius: 22px;
     border: 1px solid rgba(255,255,255,0.15);
     backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     z-index: 20;
   }
   #controls button {
-    width: auto; padding: 10px 14px; margin: 0; border-radius: 16px;
+    width: auto; padding: 10px 12px; margin: 0; border-radius: 16px;
     background: rgba(108,92,231,0.35); font-size: 13px;
     display: flex; align-items: center; gap: 6px;
     white-space: nowrap;
   }
   #controls button:disabled { opacity: 0.4; cursor: not-allowed; }
-  #controls button.rec { background: rgba(229,72,77,0.85); }
+  #controls button.active { background: rgba(229,72,77,0.85); }
   #backBtn {
     position: fixed; top: 14px; right: 14px; z-index: 30;
     padding: 10px 16px; border-radius: 12px; font-size: 13px;
@@ -100,7 +104,8 @@
     padding: 14px 18px; border-radius: 14px; background: rgba(229,72,77,0.95);
     color: #fff; font-size: 14px; text-align: center; z-index: 100;
   }
-  .footer { margin-top: 12px; color: #6B7AA8; font-size: 12px; text-align: center; line-height: 1.6; }
+  .footer { margin-top: 12px; color: #6B7AA8; font-size: 12px;
+            text-align: center; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -119,9 +124,11 @@
 
   <div class="card">
     <label>Room code</label>
-    <input id="roomInput" type="text" placeholder="ABC-DEF" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="8">
+    <input id="roomInput" type="text" placeholder="ABC-DEF" autocapitalize="characters"
+           autocomplete="off" spellcheck="false" maxlength="8">
     <label style="margin-top:16px;">PIN (optional)</label>
-    <input id="pinInput" type="tel" placeholder="4 digits" inputmode="numeric" maxlength="4" pattern="[0-9]*">
+    <input id="pinInput" type="tel" placeholder="4 digits" inputmode="numeric"
+           maxlength="4" pattern="[0-9]*">
   </div>
 
   <button class="btn-primary" id="watchBtn">Watch Stream</button>
@@ -139,6 +146,7 @@
     <div>Waiting for cameras…</div>
   </div>
   <div id="controls">
+    <button id="talkBtn" disabled>🎤 Talk</button>
     <button id="photoBtn" disabled>📷 Photo</button>
     <button id="recordBtn" disabled>⏺ Record</button>
     <button id="muteBtn" disabled>🔇 Muted</button>
@@ -160,6 +168,8 @@ let audioUnmuted = false;
 let recorder = null;
 let recordedChunks = [];
 let recordingActive = false;
+let micStream = null;
+let talkEnabled = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -184,14 +194,22 @@ $('backBtn').onclick = () => {
   closedByUser = true;
   if (ws) try { ws.close(); } catch(e){}
   if (recorder && recorder.state === 'recording') try { recorder.stop(); } catch(e){}
+  if (micStream) {
+    try { micStream.getTracks().forEach(t => t.stop()); } catch(e){}
+    micStream = null;
+  }
+  talkEnabled = false;
   peers.forEach(p => { try { p.pc.close(); } catch(e){} });
   peers.clear();
   $('videoContainer').innerHTML = '';
   $('viewer').style.display = 'none';
   $('setup').style.display = 'flex';
   $('controls').querySelectorAll('button').forEach(b => b.disabled = true);
+  $('talkBtn').textContent = '🎤 Talk';
+  $('talkBtn').classList.remove('active');
 };
 
+$('talkBtn').onclick = () => toggleTalk();
 $('photoBtn').onclick = () => takePhoto();
 $('recordBtn').onclick = () => toggleRecord();
 $('muteBtn').onclick = () => toggleMute();
@@ -239,9 +257,31 @@ async function handleSignal(from, data) {
     const entry = getOrCreatePeer(from);
     try {
       await entry.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+
+      // Attach audio transceiver for talk-back (viewer -> publisher)
+      const transceivers = entry.pc.getTransceivers();
+      const audioT = transceivers.find(t =>
+        (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') ||
+        (t.sender && t.sender.track && t.sender.track.kind === 'audio') ||
+        (t.mid === '1' || t.mid === 1)
+      );
+      if (audioT) {
+        entry.audioTransceiver = audioT;
+        try { audioT.direction = 'sendrecv'; } catch (e) { console.warn('dir', e); }
+        if (micStream) {
+          try {
+            const mt = micStream.getAudioTracks()[0];
+            mt.enabled = talkEnabled;
+            await audioT.sender.replaceTrack(mt);
+          } catch (e) { console.warn('replaceTrack', e); }
+        }
+      }
+
       const answer = await entry.pc.createAnswer();
       await entry.pc.setLocalDescription(answer);
       sendSignal(from, { type: 'answer', sdp: answer.sdp });
+
+      if (audioT) $('talkBtn').disabled = false;
     } catch (e) { console.error('offer', e); }
   } else if (data.type === 'candidate') {
     const entry = peers.get(from);
@@ -268,9 +308,12 @@ function getOrCreatePeer(from) {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+      { urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject', credential: 'openrelayproject' }
     ]
   });
 
@@ -313,7 +356,7 @@ function getOrCreatePeer(from) {
     }
   };
 
-  const entry = { pc, video, wrapper };
+  const entry = { pc, video, wrapper, audioTransceiver: null };
   peers.set(from, entry);
   $('videoContainer').appendChild(wrapper);
   $('waiting').style.display = 'none';
@@ -337,12 +380,14 @@ function enableControls() {
   $('photoBtn').disabled = false;
   $('recordBtn').disabled = false;
   $('muteBtn').disabled = false;
+  // Talk stays disabled until audio transceiver is found
 }
 
 function disableControls() {
   $('photoBtn').disabled = true;
   $('recordBtn').disabled = true;
   $('muteBtn').disabled = true;
+  $('talkBtn').disabled = true;
 }
 
 function toggleMute() {
@@ -413,7 +458,8 @@ function toggleRecord() {
 }
 
 function startCompositeRecording() {
-  const videos = Array.from(document.querySelectorAll('video')).filter(v => v.srcObject && v.videoWidth > 0);
+  const videos = Array.from(document.querySelectorAll('video'))
+    .filter(v => v.srcObject && v.videoWidth > 0);
   if (videos.length === 0) { showError('No camera yet'); return; }
 
   const canvas = document.createElement('canvas');
@@ -423,15 +469,12 @@ function startCompositeRecording() {
 
   const drawLoop = () => {
     const h = canvas.height / videos.length;
-    videos.forEach((v, i) => {
-      ctx.drawImage(v, 0, i * h, canvas.width, h);
-    });
+    videos.forEach((v, i) => ctx.drawImage(v, 0, i * h, canvas.width, h));
     if (recordingActive) requestAnimationFrame(drawLoop);
   };
 
   const composite = canvas.captureStream(30);
 
-  // Add audio tracks from the first video stream
   try {
     const audioTracks = videos[0].srcObject.getAudioTracks();
     audioTracks.forEach(t => composite.addTrack(t));
@@ -440,7 +483,8 @@ function startCompositeRecording() {
   const mime = pickMime();
   let rec;
   try {
-    rec = mime ? new MediaRecorder(composite, { mimeType: mime }) : new MediaRecorder(composite);
+    rec = mime ? new MediaRecorder(composite, { mimeType: mime })
+               : new MediaRecorder(composite);
   } catch (e) {
     showError('Recording not supported on this browser');
     return;
@@ -454,7 +498,7 @@ function startCompositeRecording() {
     downloadBlob(blob, 'HaPpyCam_' + timestamp() + '.' + ext);
     recordedChunks = [];
     recordingActive = false;
-    $('recordBtn').classList.remove('rec');
+    $('recordBtn').classList.remove('active');
     $('recordBtn').textContent = '⏺ Record';
   };
 
@@ -462,8 +506,47 @@ function startCompositeRecording() {
   recordingActive = true;
   drawLoop();
   rec.start();
-  $('recordBtn').classList.add('rec');
+  $('recordBtn').classList.add('active');
   $('recordBtn').textContent = '■ Stop';
+}
+
+// ---------- TALK (viewer mic -> publisher) ----------
+async function toggleTalk() {
+  if (!micStream) {
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+    } catch (e) {
+      showError('Microphone permission denied');
+      return;
+    }
+  }
+
+  talkEnabled = !talkEnabled;
+  const track = micStream.getAudioTracks()[0];
+  track.enabled = talkEnabled;
+
+  for (const [pid, entry] of peers) {
+    const t = entry.audioTransceiver;
+    if (!t) continue;
+    try {
+      if (!t.sender.track) {
+        await t.sender.replaceTrack(track);
+      } else if (t.sender.track !== track) {
+        await t.sender.replaceTrack(track);
+      }
+      t.sender.track.enabled = talkEnabled;
+    } catch (e) { console.warn('talk attach', e); }
+  }
+
+  const btn = $('talkBtn');
+  btn.textContent = talkEnabled ? '🎤 Talking' : '🎤 Talk';
+  btn.classList.toggle('active', talkEnabled);
 }
 </script>
 
