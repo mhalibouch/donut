@@ -1,135 +1,262 @@
+const http = require('http');
 const WebSocket = require('ws');
+
 const PORT = process.env.PORT || 8080;
-const wss = new WebSocket.Server({ port: PORT });
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'happycam-change-me-2026';
 
-const rooms = new Map(); // roomId -> { peers: Map<peerId, ws>, maxViewers: number }
+const rooms = new Map();
 let nextPeerId = 1;
+const events = [];
+const STARTED_AT = Date.now();
 
-// rate limit: max 20 joins/minute per IP
 const rateMap = new Map();
 const RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 60_000;
 
 function rateOk(ip) {
-    const now = Date.now();
-    const entry = rateMap.get(ip) || { count: 0, ts: now };
-    if (now - entry.ts > RATE_WINDOW_MS) { entry.count = 0; entry.ts = now; }
-    entry.count++;
-    rateMap.set(ip, entry);
-    return entry.count <= RATE_LIMIT;
+  const now = Date.now();
+  let e = rateMap.get(ip);
+  if (!e || now - e.ts > RATE_WINDOW_MS) { e = { count: 0, ts: now }; rateMap.set(ip, e); }
+  e.count++;
+  return e.count <= RATE_LIMIT;
+}
+
+function logEvent(type, data = {}) {
+  events.push({ ts: Date.now(), type, ...data });
+  if (events.length > 300) events.shift();
 }
 
 function getIp(ws) {
-    try { return ws._socket.remoteAddress || 'unknown'; } catch { return 'unknown'; }
+  try { return (ws._socket && ws._socket.remoteAddress) || 'unknown'; } catch { return 'unknown'; }
 }
 
+function cors(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Token');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+}
+
+function json(res, code, obj) {
+  cors(res);
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(obj));
+}
+
+function checkToken(req, url) {
+  const t = req.headers['x-admin-token'] || (url && url.searchParams.get('token'));
+  return t === ADMIN_TOKEN;
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let b = '';
+    req.on('data', (c) => { b += c; if (b.length > 1_000_000) { req.destroy(); } });
+    req.on('end', () => resolve(b));
+  });
+}
+
+function snapshot() {
+  const roomList = [];
+  let publishers = 0, viewers = 0, peersTotal = 0;
+  for (const [roomId, room] of rooms) {
+    const peers = [];
+    for (const [peerId, ws] of room.peers) {
+      if (ws.role === 'publisher') publishers++; else viewers++;
+      peersTotal++;
+      peers.push({
+        peerId,
+        role: ws.role,
+        ip: ws._ip || null,
+        connectedAt: ws._connectedAt || null,
+        readyState: ws.readyState
+      });
+    }
+    roomList.push({
+      roomId,
+      maxViewers: room.maxViewers || 1,
+      createdAt: room.createdAt || null,
+      peers
+    });
+  }
+  roomList.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return {
+    now: Date.now(),
+    uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+    totals: { rooms: rooms.size, publishers, viewers, peers: peersTotal },
+    rooms: roomList,
+    events: events.slice(-150)
+  };
+}
+
+async function handleHttp(req, res) {
+  const u = new URL(req.url, 'http://localhost');
+  if (req.method === 'OPTIONS') { cors(res); res.writeHead(204); res.end(); return; }
+
+  if (u.pathname === '/' || u.pathname === '/health') {
+    return json(res, 200, {
+      ok: true,
+      uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+      rooms: rooms.size
+    });
+  }
+
+  if (!u.pathname.startsWith('/admin')) return json(res, 404, { error: 'not found' });
+  if (!checkToken(req, u)) return json(res, 401, { error: 'unauthorized' });
+
+  if (u.pathname === '/admin/state' && req.method === 'GET') {
+    return json(res, 200, snapshot());
+  }
+
+  if (u.pathname === '/admin/action' && req.method === 'POST') {
+    let body;
+    try { body = JSON.parse((await readBody(req)) || '{}'); }
+    catch { return json(res, 400, { error: 'bad json' }); }
+
+    const { action, roomId, peerId, maxViewers } = body || {};
+    const room = rooms.get(roomId);
+    if (!room) return json(res, 404, { error: 'room not found' });
+
+    if (action === 'kick') {
+      const ws = room.peers.get(peerId);
+      if (!ws) return json(res, 404, { error: 'peer not found' });
+      try { ws.send(JSON.stringify({ type: 'kicked', reason: 'admin' })); } catch {}
+      try { ws.close(4003, 'kicked'); } catch {}
+      room.peers.delete(peerId);
+      logEvent('kick', { room: roomId, peerId, role: ws.role });
+      if (room.peers.size === 0) rooms.delete(roomId);
+      return json(res, 200, { ok: true });
+    }
+
+    if (action === 'close-room') {
+      for (const [, ws] of room.peers) {
+        try { ws.send(JSON.stringify({ type: 'kicked', reason: 'room-closed' })); } catch {}
+        try { ws.close(4004, 'room-closed'); } catch {}
+      }
+      room.peers.clear();
+      rooms.delete(roomId);
+      logEvent('close-room', { room: roomId });
+      return json(res, 200, { ok: true });
+    }
+
+    if (action === 'set-max-viewers') {
+      room.maxViewers = Math.max(1, Math.min(10, Number(maxViewers) || 1));
+      for (const [, ws] of room.peers) {
+        try { ws.send(JSON.stringify({ type: 'room-updated', maxViewers: room.maxViewers })); } catch {}
+      }
+      logEvent('set-max-viewers', { room: roomId, maxViewers: room.maxViewers });
+      return json(res, 200, { ok: true });
+    }
+
+    return json(res, 400, { error: 'unknown action' });
+  }
+
+  return json(res, 404, { error: 'not found' });
+}
+
+const server = http.createServer(handleHttp);
+const wss = new WebSocket.Server({ server });
+
 wss.on('connection', (ws) => {
-    ws.isAlive = true;
-    ws.on('pong', () => { ws.isAlive = true; });
+  ws.isAlive = true;
+  ws._ip = getIp(ws);
+  ws._connectedAt = Date.now();
+  ws.on('pong', () => { ws.isAlive = true; });
 
-    ws.on('message', (raw) => {
-        let m;
-        try { m = JSON.parse(raw); } catch { return; }
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
 
-        if (m.type === 'join') {
-            if (!rateOk(getIp(ws))) {
-                ws.send(JSON.stringify({ type: 'rate-limited' }));
-                return;
-            }
+    if (m.type === 'join') {
+      if (!rateOk(ws._ip)) {
+        ws.send(JSON.stringify({ type: 'rate-limited' }));
+        return;
+      }
 
-            const roomId = String(m.room || 'room1');
-            const role = (m.role === 'viewer') ? 'viewer' : 'publisher';
+      const roomId = String(m.room || 'room1');
+      const role = (m.role === 'viewer') ? 'viewer' : 'publisher';
 
-            if (!rooms.has(roomId)) {
-                rooms.set(roomId, { peers: new Map(), maxViewers: 1 });
-            }
-            const room = rooms.get(roomId);
+      if (!rooms.has(roomId)) {
+        rooms.set(roomId, { peers: new Map(), maxViewers: 1, createdAt: Date.now() });
+      }
+      const room = rooms.get(roomId);
 
-            const incomingPeerId = (typeof m.peerId === 'string' && m.peerId.length > 0)
-                ? m.peerId
-                : ('p' + (nextPeerId++) + '_' + Math.random().toString(36).slice(2, 8));
+      const incomingPeerId = (typeof m.peerId === 'string' && m.peerId.length > 0)
+        ? m.peerId
+        : ('p' + (nextPeerId++) + '_' + Math.random().toString(36).slice(2, 8));
 
-            if (role === 'viewer') {
-                const viewers = [...room.peers.values()].filter(x => x.role === 'viewer').length;
-                if (viewers >= (room.maxViewers || 1)) {
-                    ws.send(JSON.stringify({ type: 'room-full', max: room.maxViewers || 1 }));
-                    return;
-                }
-            }
-            if (role === 'publisher' && typeof m.maxViewers === 'number') {
-                room.maxViewers = Math.max(1, Math.min(10, m.maxViewers));
-            }
-
-            ws.roomId = roomId;
-            ws.role = role;
-            ws.peerId = incomingPeerId;
-
-            if (room.peers.has(ws.peerId)) {
-                const old = room.peers.get(ws.peerId);
-                try { old.terminate(); } catch {}
-                room.peers.delete(ws.peerId);
-            }
-
-            room.peers.forEach((other, otherId) => {
-                if (other.readyState === WebSocket.OPEN) {
-                    ws.send(JSON.stringify({ type: 'peer-joined', peerId: otherId, role: other.role }));
-                    other.send(JSON.stringify({ type: 'peer-joined', peerId: ws.peerId, role: ws.role }));
-                }
-            });
-
-            room.peers.set(ws.peerId, ws);
-            ws.send(JSON.stringify({ type: 'joined', peerId: ws.peerId, role: ws.role, maxViewers: room.maxViewers }));
+      if (role === 'viewer') {
+        let viewers = 0;
+        for (const [, x] of room.peers) if (x.role === 'viewer') viewers++;
+        if (viewers >= (room.maxViewers || 1)) {
+          ws.send(JSON.stringify({ type: 'room-full', max: room.maxViewers || 1 }));
+          logEvent('room-full-reject', { room: roomId, peerId: incomingPeerId });
+          return;
         }
+      }
+      if (role === 'publisher' && typeof m.maxViewers === 'number') {
+        room.maxViewers = Math.max(1, Math.min(10, m.maxViewers));
+      }
 
-        if (m.type === 'signal' && ws.roomId) {
-            const room = rooms.get(ws.roomId);
-            if (!room) return;
+      ws.roomId = roomId;
+      ws.role = role;
+      ws.peerId = incomingPeerId;
 
-            const payload = JSON.stringify({
-                type: 'signal',
-                from: ws.peerId,
-                to: m.to,
-                data: m.data
-            });
+      if (room.peers.has(ws.peerId)) {
+        const old = room.peers.get(ws.peerId);
+        try { old.terminate(); } catch {}
+        room.peers.delete(ws.peerId);
+      }
 
-            if (m.to) {
-                const target = room.peers.get(m.to);
-                if (target && target.readyState === WebSocket.OPEN) target.send(payload);
-            } else {
-                room.peers.forEach((c) => {
-                    if (c !== ws && c.readyState === WebSocket.OPEN) c.send(payload);
-                });
-            }
+      for (const [otherId, other] of room.peers) {
+        if (other.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'peer-joined', peerId: otherId, role: other.role }));
+          other.send(JSON.stringify({ type: 'peer-joined', peerId: ws.peerId, role: ws.role }));
         }
-    });
+      }
 
-    ws.on('close', () => {
-        if (!ws.roomId || !ws.peerId) return;
-        const room = rooms.get(ws.roomId);
-        if (!room) return;
+      room.peers.set(ws.peerId, ws);
+      ws.send(JSON.stringify({ type: 'joined', peerId: ws.peerId, role: ws.role, maxViewers: room.maxViewers }));
+      logEvent('join', { room: roomId, peerId: ws.peerId, role });
+    }
 
-        if (room.peers.get(ws.peerId) === ws) room.peers.delete(ws.peerId);
+    if (m.type === 'signal' && ws.roomId) {
+      const room = rooms.get(ws.roomId);
+      if (!room) return;
+      const payload = JSON.stringify({ type: 'signal', from: ws.peerId, to: m.to, data: m.data });
+      if (m.to) {
+        const target = room.peers.get(m.to);
+        if (target && target.readyState === WebSocket.OPEN) target.send(payload);
+      } else {
+        for (const [, c] of room.peers) {
+          if (c !== ws && c.readyState === WebSocket.OPEN) c.send(payload);
+        }
+      }
+    }
+  });
 
-        room.peers.forEach((c) => {
-            if (c.readyState === WebSocket.OPEN) {
-                c.send(JSON.stringify({ type: 'peer-left', peerId: ws.peerId }));
-            }
-        });
-
-        if (room.peers.size === 0) rooms.delete(ws.roomId);
-    });
+  ws.on('close', () => {
+    if (!ws.roomId || !ws.peerId) return;
+    const room = rooms.get(ws.roomId);
+    if (!room) return;
+    if (room.peers.get(ws.peerId) === ws) room.peers.delete(ws.peerId);
+    for (const [, c] of room.peers) {
+      if (c.readyState === WebSocket.OPEN) {
+        c.send(JSON.stringify({ type: 'peer-left', peerId: ws.peerId }));
+      }
+    }
+    logEvent('leave', { room: ws.roomId, peerId: ws.peerId, role: ws.role });
+    if (room.peers.size === 0) rooms.delete(ws.roomId);
+  });
 });
 
-// heartbeat: drop dead connections every 30s
 setInterval(() => {
-    wss.clients.forEach((ws) => {
-        if (ws.isAlive === false) {
-            try { ws.terminate(); } catch {}
-            return;
-        }
-        ws.isAlive = false;
-        try { ws.ping(); } catch {}
-    });
+  wss.clients.forEach((ws) => {
+    if (ws.isAlive === false) { try { ws.terminate(); } catch {} return; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch {}
+  });
 }, 30_000);
 
-console.log('signaling on :' + PORT);
+server.listen(PORT, () => {
+  console.log('signaling + admin on :' + PORT);
+});
