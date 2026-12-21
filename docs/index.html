@@ -184,6 +184,17 @@ if ('serviceWorker' in navigator) {
 
 const SIGNAL_URL = 'wss://donut-xbkj.onrender.com';
 
+// ===== Metered.ca TURN (HappyCam workspace) =====
+const TURN_USER = '3d3ddf83e81bcd264fac9786';
+const TURN_PASS = '9DVNkrkzbe0PjEDv';
+const ICE_SERVERS = [
+  { urls: 'stun:stun.relay.metered.ca:80' },
+  { urls: 'turn:global.relay.metered.ca:80', username: TURN_USER, credential: TURN_PASS },
+  { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: TURN_USER, credential: TURN_PASS },
+  { urls: 'turn:global.relay.metered.ca:443', username: TURN_USER, credential: TURN_PASS },
+  { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: TURN_USER, credential: TURN_PASS }
+];
+
 let ws = null;
 let room = '';
 const peerId = 'viewer_' + Math.random().toString(36).slice(2, 10);
@@ -201,7 +212,6 @@ let reconnectTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
-// pre-fill from URL params
 (function prefill() {
   const qp = new URLSearchParams(location.search);
   const r = (qp.get('room') || '').trim().toUpperCase();
@@ -297,13 +307,13 @@ function connectWS() {
     try { handleMessage(JSON.parse(evt.data)); } catch (e) { console.error('parse', e); }
   };
   ws.onclose = (ev) => {
-  if (ev && (ev.code === 4003 || ev.code === 4004)) {
-    closedByUser = true;
-    setStatus('Removed', 'err');
-    showError('You were removed from this room by the admin');
-    setTimeout(() => $('backBtn').click(), 1500);
-    return;
-  }
+    if (ev && (ev.code === 4003 || ev.code === 4004)) {
+      closedByUser = true;
+      setStatus('Removed', 'err');
+      showError('You were removed from this room by the admin');
+      setTimeout(() => $('backBtn').click(), 1500);
+      return;
+    }
     if (closedByUser) return;
     setStatus('Reconnecting…', 'warn');
     scheduleReconnect();
@@ -405,18 +415,7 @@ function sendSignal(target, data) {
 function getOrCreatePeer(from) {
   if (peers.has(from)) return peers.get(from);
 
-  const pc = new RTCPeerConnection({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'turn:openrelay.metered.ca:80',
-        username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443',
-        username: 'openrelayproject', credential: 'openrelayproject' },
-      { urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-        username: 'openrelayproject', credential: 'openrelayproject' }
-    ]
-  });
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
 
   const wrapper = document.createElement('div');
   wrapper.className = 'video-wrap';
