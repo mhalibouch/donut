@@ -119,21 +119,33 @@ async function handleHttp(req, res) {
     if (action === 'kick') {
       const ws = room.peers.get(peerId);
       if (!ws) return json(res, 404, { error: 'peer not found' });
+
       try { ws.send(JSON.stringify({ type: 'kicked', reason: 'admin' })); } catch {}
-      try { ws.close(4003, 'kicked'); } catch {}
       room.peers.delete(peerId);
+
+      // إبلاغ الطرف الآخر باش يطفي الـ PeerConnection (يحبس الفيديو P2P)
+      for (const [, c] of room.peers) {
+        if (c.readyState === WebSocket.OPEN) {
+          c.send(JSON.stringify({ type: 'peer-left', peerId }));
+        }
+      }
+
+      // نصبرو شوية باش الرسالة توصل قبل الإغلاق
+      setTimeout(() => { try { ws.close(4003, 'kicked'); } catch {} }, 200);
+
       logEvent('kick', { room: roomId, peerId, role: ws.role });
       if (room.peers.size === 0) rooms.delete(roomId);
       return json(res, 200, { ok: true });
     }
 
     if (action === 'close-room') {
-      for (const [, ws] of room.peers) {
-        try { ws.send(JSON.stringify({ type: 'kicked', reason: 'room-closed' })); } catch {}
-        try { ws.close(4004, 'room-closed'); } catch {}
-      }
+      const list = [...room.peers.values()];
       room.peers.clear();
       rooms.delete(roomId);
+      for (const ws of list) {
+        try { ws.send(JSON.stringify({ type: 'kicked', reason: 'room-closed' })); } catch {}
+        setTimeout(() => { try { ws.close(4004, 'room-closed'); } catch {} }, 200);
+      }
       logEvent('close-room', { room: roomId });
       return json(res, 200, { ok: true });
     }
