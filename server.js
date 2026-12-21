@@ -2,7 +2,15 @@ const http = require('http');
 const WebSocket = require('ws');
 
 const PORT = process.env.PORT || 8080;
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'happycam-change-me-2026';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'MohammedHB1605?@';
+
+// ===== Forced update config =====
+// بدّل الرقم فـ process.env.MIN_VERSION_CODE (Render → Environment) ولا بدّل الـ fallback هنا:
+const MIN_VERSION_CODE = Number(process.env.MIN_VERSION_CODE || 3);
+const LATEST_VERSION_CODE = Number(process.env.LATEST_VERSION_CODE || MIN_VERSION_CODE);
+const UPDATE_MESSAGE = process.env.UPDATE_MESSAGE ||
+  'هذه النسخة لم تعد مدعومة.\nالتحديث متوفر في القناة الرسمية:\nT.me/HaPpyCam0';
+const TELEGRAM_URL = 'https://t.me/HaPpyCam0';
 
 const rooms = new Map();
 let nextPeerId = 1;
@@ -116,6 +124,16 @@ async function handleHttp(req, res) {
     });
   }
 
+  // ===== Forced update endpoint (public) =====
+  if (u.pathname === '/version' && req.method === 'GET') {
+    return json(res, 200, {
+      minVersionCode: MIN_VERSION_CODE,
+      latestVersionCode: LATEST_VERSION_CODE,
+      message: UPDATE_MESSAGE,
+      telegramUrl: TELEGRAM_URL
+    });
+  }
+
   if (!u.pathname.startsWith('/admin')) return json(res, 404, { error: 'not found' });
   if (!checkToken(req, u)) return json(res, 401, { error: 'unauthorized' });
 
@@ -135,18 +153,14 @@ async function handleHttp(req, res) {
     if (action === 'kick') {
       const ws = room.peers.get(peerId);
       if (!ws) return json(res, 404, { error: 'peer not found' });
-
       try { ws.send(JSON.stringify({ type: 'kicked', reason: 'admin' })); } catch {}
       room.peers.delete(peerId);
-
       for (const [, c] of room.peers) {
         if (c.readyState === WebSocket.OPEN) {
           c.send(JSON.stringify({ type: 'peer-left', peerId }));
         }
       }
-
       setTimeout(() => { try { ws.close(4003, 'kicked'); } catch {} }, 200);
-
       logEvent('kick', { room: roomId, peerId, role: ws.role });
       if (room.peers.size === 0) rooms.delete(roomId);
       return json(res, 200, { ok: true });
