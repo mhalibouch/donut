@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0B1026">
+<title>HaPpyCam Admin</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(135deg, #0B1026 0%, #151E44 50%, #0A0E20 100%);
+    color: #fff; min-height: 100vh;
+  }
+  #login {
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; padding: 24px;
+  }
+  .login-card {
+    width: 100%; max-width: 380px;
+    background: rgba(26,35,71,0.85);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 24px; padding: 36px 28px;
+    backdrop-filter: blur(12px);
+    text-align: center;
+  }
+  .login-card .logo {
+    width: 72px; height: 72px; border-radius: 20px; margin: 0 auto 16px;
+    background: linear-gradient(135deg, #6A5CFF, #3B82F6 55%, #0EA5E9);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 30px rgba(108,92,231,0.4);
+  }
+  .login-card h1 { font-size: 22px; margin: 0 0 4px; }
+  .login-card p { color: #A9B6DC; font-size: 13px; margin: 0 0 24px; }
+  input {
+    width: 100%; padding: 14px 16px;
+    background: rgba(26,35,71,0.6); border: 1px solid #5A6BB5;
+    border-radius: 14px; color: #fff; font-size: 15px; outline: none;
+  }
+  input:focus { border-color: #6C5CE7; }
+  button {
+    width: 100%; padding: 14px; border: 0; border-radius: 14px;
+    font-size: 15px; font-weight: 700; color: #fff; cursor: pointer;
+    background: linear-gradient(135deg, #6C5CE7, #5A4FCF);
+    margin-top: 12px;
+  }
+  .error { color: #FF6B7A; font-size: 13px; margin-top: 12px; min-height: 18px; }
+
+  #dash { display: none; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    background: rgba(11,16,38,0.7);
+    backdrop-filter: blur(10px);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .brand { font-weight: 800; font-size: 18px; letter-spacing: 0.3px; }
+  .brand span { color: #6C5CE7; }
+  header .actions { display: flex; gap: 8px; }
+  header button {
+    width: auto; margin: 0; padding: 8px 14px; font-size: 13px;
+    border-radius: 10px; background: rgba(108,92,231,0.35);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 60px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 12px; margin-bottom: 24px;
+  }
+  .stat {
+    background: rgba(26,35,71,0.75);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px; padding: 16px; text-align: center;
+  }
+  .stat-val { font-size: 26px; font-weight: 800; color: #fff; }
+  .stat-lbl { font-size: 11px; color: #8FA0C8; text-transform: uppercase; letter-spacing: 0.1em; margin-top: 4px; }
+  .section-title {
+    font-size: 13px; font-weight: 700; color: #8FA0C8;
+    text-transform: uppercase; letter-spacing: 0.12em;
+    margin: 24px 0 12px; display: flex; align-items: center; gap: 8px;
+  }
+  .section-title span { color: #6C5CE7; }
+  .room-card {
+    background: rgba(26,35,71,0.75);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 18px; padding: 18px; margin-bottom: 14px;
+  }
+  .room-head {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .room-id { font-size: 17px; font-weight: 800; }
+  .room-meta { font-size: 12px; color: #8FA0C8; margin-top: 4px; }
+  .room-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .room-actions .inline { font-size: 12px; color: #8FA0C8; display: flex; align-items: center; gap: 6px; }
+  .mv-input {
+    width: 56px; padding: 6px 8px; font-size: 13px;
+    background: rgba(26,35,71,0.6); border: 1px solid #5A6BB5;
+    border-radius: 8px; color: #fff; text-align: center;
+  }
+  .btn-sm {
+    width: auto; margin: 0; padding: 7px 12px; font-size: 12px;
+    border-radius: 10px; background: rgba(108,92,231,0.35);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .btn-sm.danger { background: rgba(229,72,77,0.35); }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+  th { text-align: left; color: #8FA0C8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+  td { padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: middle; }
+  code { background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+  .badge {
+    display: inline-block; padding: 3px 8px; border-radius: 8px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+  }
+  .badge.publisher { background: rgba(108,92,231,0.4); color: #C7BFFF; }
+  .badge.viewer { background: rgba(59,130,246,0.4); color: #BFDBFE; }
+  .empty { color: #6B7AA8; font-size: 13px; padding: 12px 4px; }
+  .log-row {
+    font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04);
+    font-family: ui-monospace, monospace;
+  }
+  .log-ts { color: #6B7AA8; }
+  .log-type { font-weight: 700; color: #A9B6DC; }
+  .log-type.kick, .log-type.close-room { color: #FF6B7A; }
+  .log-type.join { color: #6EE7B7; }
+  .log-type.leave { color: #FBBF24; }
+  #banner {
+    display: none; position: fixed; bottom: 16px; left: 16px; right: 16px;
+    padding: 12px 18px; border-radius: 14px;
+    background: rgba(245,158,11,0.95); color: #fff;
+    font-size: 13px; text-align: center; z-index: 50;
+  }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="login-card">
+    <div class="logo">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none">
+        <path d="M9 3L15 3L16.5 5L20 5C21.1 5 22 5.9 22 7V18C22 19.1 21.1 20 20 20H4C2.9 20 2 19.1 2 18V7C2 5.9 2.9 5 4 5L7.5 5L9 3Z" fill="#fff"/>
+        <circle cx="12" cy="12.5" r="4" fill="#1E295B"/>
+        <circle cx="12" cy="12.5" r="2" fill="#3B82F6"/>
+        <circle cx="19" cy="5.5" r="1.8" fill="#FF3B5C"/>
+      </svg>
+    </div>
+    <h1>HaPpyCam Admin</h1>
+    <p>Developer dashboard</p>
+    <input id="tokenInput" type="password" placeholder="Admin token" autocomplete="off">
+    <button id="loginBtn">Sign in</button>
+    <div class="error" id="loginError"></div>
+  </div>
+</div>
+
+<div id="dash">
+  <header>
+    <div class="brand">HaPpy<span>Cam</span> Admin</div>
+    <div class="actions">
+      <button id="refreshBtn">↻ Refresh</button>
+      <button id="logoutBtn">Logout</button>
+    </div>
+  </header>
+  <main>
+    <div class="stats" id="stats"></div>
+    <div class="section-title">Connected rooms <span id="roomCount"></span></div>
+    <div id="rooms"></div>
+    <div class="section-title">Activity log</div>
+    <div id="log"></div>
+  </main>
+</div>
+
+<div id="banner"></div>
+
+<script>
+const API = 'https://donut-xbkj.onrender.com';
+let token = localStorage.getItem('happycam_admin_token') || '';
+let timer = null;
+
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function fmtAgo(ts) {
+  if (!ts) return '—';
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 0) return 'now';
+  if (s < 60) return s + 's ago';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm ago';
+  const h = Math.floor(m / 60);
+  return h + 'h ' + (m % 60) + 'm ago';
+}
+
+function fmtUptime(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h + 'h ' + m + 'm';
+}
+
+function showLogin() {
+  $('login').style.display = 'flex';
+  $('dash').style.display = 'none';
+  if (timer) { clearInterval(timer); timer = null; }
+}
+
+function showDash() {
+  $('login').style.display = 'none';
+  $('dash').style.display = 'block';
+}
+
+function banner(text) { const b = $('banner'); b.textContent = text; b.style.display = 'block'; }
+function hideBanner() { $('banner').style.display = 'none'; }
+
+async function api(path, opts = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(API + path, {
+      ...opts,
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': token,
+        ...(opts.headers || {})
+      }
+    });
+    if (res.status === 401) throw new Error('unauthorized');
+    if (!res.ok) throw new Error('http ' + res.status);
+    return res.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function refresh() {
+  try {
+    const state = await api('/admin/state');
+    hideBanner();
+    render(state);
+  } catch (e) {
+    if (e.message === 'unauthorized') {
+      localStorage.removeItem('happycam_admin_token');
+      token = '';
+      $('loginError').textContent = 'Session expired — sign in again';
+      showLogin();
+    } else {
+      banner('Server unreachable — Render may be waking up (~50s). Retrying…');
+    }
+  }
+}
+
+function render(state) {
+  const st = state.totals;
+  $('stats').innerHTML = `
+    <div class="stat"><div class="stat-val">${st.rooms}</div><div class="stat-lbl">Rooms</div></div>
+    <div class="stat"><div class="stat-val">${st.publishers}</div><div class="stat-lbl">Publishers</div></div>
+    <div class="stat"><div class="stat-val">${st.viewers}</div><div class="stat-lbl">Viewers</div></div>
+    <div class="stat"><div class="stat-val">${st.peers}</div><div class="stat-lbl">Total peers</div></div>
+    <div class="stat"><div class="stat-val">${fmtUptime(state.uptimeSec)}</div><div class="stat-lbl">Uptime</div></div>
+  `;
+  $('roomCount').textContent = state.rooms.length;
+
+  const roomsEl = $('rooms');
+  if (!state.rooms.length) {
+    roomsEl.innerHTML = '<div class="empty">No active rooms</div>';
+  } else {
+    roomsEl.innerHTML = state.rooms.map(room => {
+      const peerRows = room.peers.map(p => `
+        <tr>
+          <td><span class="badge ${p.role}">${p.role}</span></td>
+          <td><code>${esc(p.peerId)}</code></td>
+          <td>${esc(p.ip || '—')}</td>
+          <td>${fmtAgo(p.connectedAt)}</td>
+          <td style="text-align:right">
+            <button class="btn-sm danger" data-room="${esc(room.roomId)}" data-peer="${esc(p.peerId)}" onclick="kick(this)">Kick</button>
+          </td>
+        </tr>
+      `).join('');
+      return `
+        <div class="room-card">
+          <div class="room-head">
+            <div>
+              <div class="room-id">${esc(room.roomId)}</div>
+              <div class="room-meta">Created ${fmtAgo(room.createdAt)} · max ${room.maxViewers} viewer(s)</div>
+            </div>
+            <div class="room-actions">
+              <span class="inline">Max viewers
+                <input type="number" min="1" max="10" value="${room.maxViewers}" class="mv-input" data-room="${esc(room.roomId)}">
+              </span>
+              <button class="btn-sm" data-room="${esc(room.roomId)}" onclick="setMax(this)">Apply</button>
+              <button class="btn-sm danger" data-room="${esc(room.roomId)}" onclick="closeRoom(this)">Close room</button>
+            </div>
+          </div>
+          ${room.peers.length ? `
+            <table>
+              <thead><tr><th>Role</th><th>Peer</th><th>IP</th><th>Connected</th><th></th></tr></thead>
+              <tbody>${peerRows}</tbody>
+            </table>
+          ` : '<div class="empty">No peers</div>'}
+        </div>
+      `;
+    }).join('');
+  }
+
+  const evs = (state.events || []).slice().reverse();
+  $('log').innerHTML = evs.length ? evs.map(e => {
+    const t = new Date(e.ts).toLocaleTimeString();
+    const extras = [
+      e.room ? esc(e.room) : '',
+      e.peerId ? '<code>' + esc(e.peerId) + '</code>' : '',
+      e.role ? '<span class="badge ' + esc(e.role) + '">' + esc(e.role) + '</span>' : '',
+      e.maxViewers != null ? 'max=' + esc(e.maxViewers) : ''
+    ].filter(Boolean).join(' ');
+    return `<div class="log-row"><span class="log-ts">${t}</span> <span class="log-type ${esc(e.type)}">${esc(e.type)}</span> ${extras}</div>`;
+  }).join('') : '<div class="empty">No events yet</div>';
+}
+
+async function kick(btn) {
+  const roomId = btn.dataset.room;
+  const peerId = btn.dataset.peer;
+  if (!confirm('Kick ' + peerId + ' from ' + roomId + '?')) return;
+  try {
+    await api('/admin/action', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'kick', roomId, peerId })
+    });
+    refresh();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function closeRoom(btn) {
+  const roomId = btn.dataset.room;
+  if (!confirm('Close room ' + roomId + '? All peers will be disconnected.')) return;
+  try {
+    await api('/admin/action', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'close-room', roomId })
+    });
+    refresh();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function setMax(btn) {
+  const roomId = btn.dataset.room;
+  const input = document.querySelector('.mv-input[data-room="' + CSS.escape(roomId) + '"]');
+  const max = parseInt(input.value, 10);
+  if (!max || max < 1 || max > 10) { alert('Value must be 1..10'); return; }
+  try {
+    await api('/admin/action', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'set-max-viewers', roomId, maxViewers: max })
+    });
+    refresh();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+$('loginBtn').onclick = async () => {
+  const t = $('tokenInput').value.trim();
+  if (!t) return;
+  try {
+    const res = await fetch(API + '/admin/state', { headers: { 'X-Admin-Token': t } });
+    if (!res.ok) throw new Error('bad');
+    token = t;
+    localStorage.setItem('happycam_admin_token', token);
+    $('loginError').textContent = '';
+    await refresh();
+    showDash();
+    if (timer) clearInterval(timer);
+    timer = setInterval(refresh, 2000);
+  } catch (e) {
+    $('loginError').textContent = 'Invalid token or server unreachable';
+  }
+};
+
+$('logoutBtn').onclick = () => {
+  localStorage.removeItem('happycam_admin_token');
+  token = '';
+  showLogin();
+};
+
+$('refreshBtn').onclick = () => refresh();
+
+if (token) {
+  refresh().then(() => {
+    showDash();
+    if (timer) clearInterval(timer);
+    timer = setInterval(refresh, 2000);
+  }).catch(() => showLogin());
+} else {
+  showLogin();
+}
+</script>
+</body>
+</html>
