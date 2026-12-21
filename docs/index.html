@@ -320,6 +320,12 @@ function scheduleReconnect() {
 
 function handleMessage(msg) {
   switch (msg.type) {
+    case 'kicked':
+      closedByUser = true;
+      setStatus('Removed', 'err');
+      showError('You were removed from this room by the admin');
+      setTimeout(() => $('backBtn').click(), 1500);
+      break;
     case 'room-full':
       closedByUser = true;
       setStatus('Room is full', 'err');
