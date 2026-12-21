@@ -26,8 +26,24 @@ function logEvent(type, data = {}) {
   if (events.length > 300) events.shift();
 }
 
-function getIp(ws) {
-  try { return (ws._socket && ws._socket.remoteAddress) || 'unknown'; } catch { return 'unknown'; }
+function normalizeIp(ip) {
+  if (!ip) return 'unknown';
+  let s = String(ip).trim();
+  if (s.startsWith('::ffff:')) s = s.slice(7);
+  return s || 'unknown';
+}
+
+function getClientIp(req) {
+  if (!req) return 'unknown';
+  const h = req.headers || {};
+  const xff = h['x-forwarded-for'];
+  if (xff) {
+    const first = String(xff).split(',')[0].trim();
+    if (first) return normalizeIp(first);
+  }
+  if (h['cf-connecting-ip']) return normalizeIp(h['cf-connecting-ip']);
+  if (h['x-real-ip']) return normalizeIp(h['x-real-ip']);
+  return normalizeIp(req.socket && req.socket.remoteAddress);
 }
 
 function cors(res) {
@@ -123,14 +139,12 @@ async function handleHttp(req, res) {
       try { ws.send(JSON.stringify({ type: 'kicked', reason: 'admin' })); } catch {}
       room.peers.delete(peerId);
 
-      // إبلاغ الطرف الآخر باش يطفي الـ PeerConnection (يحبس الفيديو P2P)
       for (const [, c] of room.peers) {
         if (c.readyState === WebSocket.OPEN) {
           c.send(JSON.stringify({ type: 'peer-left', peerId }));
         }
       }
 
-      // نصبرو شوية باش الرسالة توصل قبل الإغلاق
       setTimeout(() => { try { ws.close(4003, 'kicked'); } catch {} }, 200);
 
       logEvent('kick', { room: roomId, peerId, role: ws.role });
@@ -168,9 +182,9 @@ async function handleHttp(req, res) {
 const server = http.createServer(handleHttp);
 const wss = new WebSocket.Server({ server });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   ws.isAlive = true;
-  ws._ip = getIp(ws);
+  ws._ip = getClientIp(req);
   ws._connectedAt = Date.now();
   ws.on('pong', () => { ws.isAlive = true; });
 
