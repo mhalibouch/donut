@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="HaPpyCam">
 <meta name="theme-color" content="#0B1026">
+<link rel="manifest" href="manifest.json">
 <title>HaPpyCam Viewer</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -65,6 +66,22 @@
     border-radius: 8px; font-size: 12px; font-weight: 600;
     backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   }
+  #statusPill {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 14px; font-size: 12px; font-weight: 700;
+    background: rgba(108,92,231,0.85); color: #fff; z-index: 50;
+    display: none; align-items: center; gap: 8px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  #statusPill.show { display: flex; }
+  #statusPill.ok { background: rgba(16,185,129,0.85); }
+  #statusPill.warn { background: rgba(245,158,11,0.85); }
+  #statusPill.err { background: rgba(229,72,77,0.85); }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #fff;
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
   #waiting {
     position: absolute; inset: 0; display: flex;
     flex-direction: column; align-items: center; justify-content: center;
@@ -141,6 +158,7 @@
 
 <div id="viewer">
   <div id="videoContainer"></div>
+  <div id="statusPill"><div class="status-dot"></div><span id="statusText">Connecting…</span></div>
   <div id="waiting">
     <div class="spinner"></div>
     <div>Waiting for cameras…</div>
@@ -150,6 +168,7 @@
     <button id="photoBtn" disabled>📷 Photo</button>
     <button id="recordBtn" disabled>⏺ Record</button>
     <button id="muteBtn" disabled>🔇 Muted</button>
+    <button id="reconnectBtn">↻</button>
   </div>
   <button id="backBtn">× Exit</button>
 </div>
@@ -157,6 +176,12 @@
 <div id="error"></div>
 
 <script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+
 const SIGNAL_URL = 'wss://donut-xbkj.onrender.com';
 
 let ws = null;
@@ -170,8 +195,29 @@ let recordedChunks = [];
 let recordingActive = false;
 let micStream = null;
 let talkEnabled = false;
+let reconnectDelay = 2000;
+const MAX_RECONNECT_DELAY = 30000;
+let reconnectTimer = null;
 
 const $ = (id) => document.getElementById(id);
+
+// pre-fill from URL params
+(function prefill() {
+  const qp = new URLSearchParams(location.search);
+  const r = (qp.get('room') || '').trim().toUpperCase();
+  const p = (qp.get('pin') || '').trim();
+  if (r) $('roomInput').value = r;
+  if (p) $('pinInput').value = p;
+})();
+
+function setStatus(text, cls) {
+  const pill = $('statusPill');
+  pill.classList.remove('ok', 'warn', 'err');
+  if (cls) pill.classList.add(cls);
+  $('statusText').textContent = text;
+  pill.classList.add('show');
+}
+function hideStatus() { $('statusPill').classList.remove('show'); }
 
 function showError(text) {
   const el = $('error');
@@ -187,11 +233,13 @@ $('watchBtn').onclick = () => {
   if (pin && pin.length < 4) { showError('PIN must be 4 digits (or empty)'); return; }
   room = pin ? (code + ':' + pin) : code;
   closedByUser = false;
+  reconnectDelay = 2000;
   startViewer();
 };
 
 $('backBtn').onclick = () => {
   closedByUser = true;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (ws) try { ws.close(); } catch(e){}
   if (recorder && recorder.state === 'recording') try { recorder.stop(); } catch(e){}
   if (micStream) {
@@ -207,6 +255,19 @@ $('backBtn').onclick = () => {
   $('controls').querySelectorAll('button').forEach(b => b.disabled = true);
   $('talkBtn').textContent = '🎤 Talk';
   $('talkBtn').classList.remove('active');
+  hideStatus();
+};
+
+$('reconnectBtn').onclick = () => {
+  if (ws) try { ws.close(); } catch(e){}
+  peers.forEach(p => { try { p.pc.close(); } catch(e){} });
+  peers.clear();
+  $('videoContainer').innerHTML = '';
+  $('waiting').style.display = 'flex';
+  closedByUser = false;
+  reconnectDelay = 2000;
+  setStatus('Reconnecting…', 'warn');
+  connectWS();
 };
 
 $('talkBtn').onclick = () => toggleTalk();
@@ -220,6 +281,7 @@ function startViewer() {
   $('waiting').style.display = 'flex';
   audioUnmuted = false;
   updateMuteBtn();
+  setStatus('Connecting…', '');
   connectWS();
 }
 
@@ -227,20 +289,47 @@ function connectWS() {
   if (closedByUser) return;
   ws = new WebSocket(SIGNAL_URL);
   ws.onopen = () => {
+    reconnectDelay = 2000;
     ws.send(JSON.stringify({ type: 'join', room: room, role: 'viewer', peerId: peerId }));
+    setStatus('Connected', 'ok');
   };
   ws.onmessage = (evt) => {
     try { handleMessage(JSON.parse(evt.data)); } catch (e) { console.error('parse', e); }
   };
-  ws.onclose = () => { if (!closedByUser) setTimeout(connectWS, 2000); };
+  ws.onclose = () => {
+    if (closedByUser) return;
+    setStatus('Reconnecting…', 'warn');
+    scheduleReconnect();
+  };
+  ws.onerror = () => {
+    setStatus('Connection error', 'err');
+  };
+}
+
+function scheduleReconnect() {
+  if (closedByUser) return;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!closedByUser) {
+      connectWS();
+      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
+    }
+  }, reconnectDelay);
 }
 
 function handleMessage(msg) {
   switch (msg.type) {
     case 'room-full':
       closedByUser = true;
+      setStatus('Room is full', 'err');
       showError('Room is full — another viewer is already connected');
       setTimeout(() => $('backBtn').click(), 1500);
+      break;
+    case 'rate-limited':
+      setStatus('Rate limited', 'err');
+      showError('Too many attempts — wait a minute');
+      closedByUser = true;
       break;
     case 'peer-left':
       removePeer(msg.peerId);
@@ -258,7 +347,6 @@ async function handleSignal(from, data) {
     try {
       await entry.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
 
-      // Attach audio transceiver for talk-back (viewer -> publisher)
       const transceivers = entry.pc.getTransceivers();
       const audioT = transceivers.find(t =>
         (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') ||
@@ -356,6 +444,14 @@ function getOrCreatePeer(from) {
     }
   };
 
+  pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+      setStatus('ICE ' + pc.iceConnectionState, 'warn');
+    } else if (pc.iceConnectionState === 'connected') {
+      setStatus('Connected', 'ok');
+    }
+  };
+
   const entry = { pc, video, wrapper, audioTransceiver: null };
   peers.set(from, entry);
   $('videoContainer').appendChild(wrapper);
@@ -380,9 +476,7 @@ function enableControls() {
   $('photoBtn').disabled = false;
   $('recordBtn').disabled = false;
   $('muteBtn').disabled = false;
-  // Talk stays disabled until audio transceiver is found
 }
-
 function disableControls() {
   $('photoBtn').disabled = true;
   $('recordBtn').disabled = true;
@@ -395,7 +489,6 @@ function toggleMute() {
   peers.forEach(p => { p.video.muted = !audioUnmuted; });
   updateMuteBtn();
 }
-
 function updateMuteBtn() {
   $('muteBtn').textContent = audioUnmuted ? '🔊 Audio' : '🔇 Muted';
 }
@@ -403,11 +496,8 @@ function updateMuteBtn() {
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -436,24 +526,19 @@ function timestamp() {
 }
 
 function pickMime() {
-  const candidates = [
+  const c = [
     'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
     'video/mp4',
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm'
   ];
-  for (const m of candidates) {
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
-  }
+  for (const m of c) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
   return '';
 }
 
 function toggleRecord() {
-  if (recordingActive) {
-    try { recorder.stop(); } catch (e) {}
-    return;
-  }
+  if (recordingActive) { try { recorder.stop(); } catch (e) {} return; }
   startCompositeRecording();
 }
 
@@ -463,8 +548,7 @@ function startCompositeRecording() {
   if (videos.length === 0) { showError('No camera yet'); return; }
 
   const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
+  canvas.width = 1280; canvas.height = 720;
   const ctx = canvas.getContext('2d');
 
   const drawLoop = () => {
@@ -474,10 +558,9 @@ function startCompositeRecording() {
   };
 
   const composite = canvas.captureStream(30);
-
   try {
-    const audioTracks = videos[0].srcObject.getAudioTracks();
-    audioTracks.forEach(t => composite.addTrack(t));
+    const at = videos[0].srcObject.getAudioTracks();
+    at.forEach(t => composite.addTrack(t));
   } catch (e) {}
 
   const mime = pickMime();
@@ -485,10 +568,7 @@ function startCompositeRecording() {
   try {
     rec = mime ? new MediaRecorder(composite, { mimeType: mime })
                : new MediaRecorder(composite);
-  } catch (e) {
-    showError('Recording not supported on this browser');
-    return;
-  }
+  } catch (e) { showError('Recording not supported'); return; }
 
   recordedChunks = [];
   rec.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
@@ -502,48 +582,32 @@ function startCompositeRecording() {
     $('recordBtn').textContent = '⏺ Record';
   };
 
-  recorder = rec;
-  recordingActive = true;
-  drawLoop();
-  rec.start();
+  recorder = rec; recordingActive = true; drawLoop(); rec.start();
   $('recordBtn').classList.add('active');
   $('recordBtn').textContent = '■ Stop';
 }
 
-// ---------- TALK (viewer mic -> publisher) ----------
 async function toggleTalk() {
   if (!micStream) {
     try {
       micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
-    } catch (e) {
-      showError('Microphone permission denied');
-      return;
-    }
+    } catch (e) { showError('Microphone permission denied'); return; }
   }
-
   talkEnabled = !talkEnabled;
   const track = micStream.getAudioTracks()[0];
   track.enabled = talkEnabled;
-
   for (const [pid, entry] of peers) {
     const t = entry.audioTransceiver;
     if (!t) continue;
     try {
-      if (!t.sender.track) {
-        await t.sender.replaceTrack(track);
-      } else if (t.sender.track !== track) {
+      if (!t.sender.track || t.sender.track !== track) {
         await t.sender.replaceTrack(track);
       }
       t.sender.track.enabled = talkEnabled;
-    } catch (e) { console.warn('talk attach', e); }
+    } catch (e) { console.warn('talk', e); }
   }
-
   const btn = $('talkBtn');
   btn.textContent = talkEnabled ? '🎤 Talking' : '🎤 Talk';
   btn.classList.toggle('active', talkEnabled);
