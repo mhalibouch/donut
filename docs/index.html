@@ -296,7 +296,14 @@ function connectWS() {
   ws.onmessage = (evt) => {
     try { handleMessage(JSON.parse(evt.data)); } catch (e) { console.error('parse', e); }
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
+  if (ev && (ev.code === 4003 || ev.code === 4004)) {
+    closedByUser = true;
+    setStatus('Removed', 'err');
+    showError('You were removed from this room by the admin');
+    setTimeout(() => $('backBtn').click(), 1500);
+    return;
+  }
     if (closedByUser) return;
     setStatus('Reconnecting…', 'warn');
     scheduleReconnect();
