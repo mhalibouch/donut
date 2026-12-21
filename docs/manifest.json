@@ -1,0 +1,10 @@
+{
+  "name": "HaPpyCam Viewer",
+  "short_name": "HaPpyCam",
+  "start_url": "/donut/",
+  "scope": "/donut/",
+  "display": "standalone",
+  "background_color": "#0B1026",
+  "theme_color": "#6C5CE7",
+  "orientation": "portrait"
+}
